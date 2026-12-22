@@ -679,4 +679,9 @@
   .alias:focus {
     border-color: var(--border);
   }
+
+  /* Drawn on the field's own edge: the list scrolls, so it clips a ring drawn outside. */
+  .alias:focus-visible {
+    outline-offset: -2px;
+  }
 </style>
