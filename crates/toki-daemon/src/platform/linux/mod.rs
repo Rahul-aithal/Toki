@@ -2,11 +2,11 @@
 //!
 //! Linux has no one answer to "which window is in front" — under Wayland that belongs to
 //! the compositor, and each one exposes it differently. This collector speaks Hyprland's
-//! IPC, which is what [`hyprland`] wraps. The rest leans on freedesktop standards that hold
-//! on any distribution: idle time from the `ext-idle-notify` Wayland protocol, sleep and
+//! IPC ([`hyprland`]) and Cinnamon's D-Bus ([`cinnamon`]). The rest leans on freedesktop standards that hold
+//! on any distribution: idle time from the `ext-idle-notify` Wayland protocol (Cinnamon has its own), sleep and
 //! lock from logind, the tray from StatusNotifierItem, audio from PipeWire's Pulse server.
 //!
-//! A second compositor means a second module beside [`hyprland`] answering the same two
+//! Another compositor means another module beside those two answering the same two
 //! questions — the focused window, and when it changes — and nothing else here moving.
 
 pub mod audio;
@@ -19,6 +19,7 @@ pub mod single;
 pub mod tray;
 pub mod window;
 
+mod cinnamon;
 mod hyprland;
 mod logind;
 

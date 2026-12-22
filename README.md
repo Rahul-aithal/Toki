@@ -1,6 +1,6 @@
 # Toki
 
-**Toki is a free, open-source, local-first screen-time tracker for Windows 10/11, and for Linux under Hyprland.** It records which application holds the
+**Toki is a free, open-source, local-first screen-time tracker for Windows 10/11, and for Linux under Hyprland or Cinnamon.** It records which application holds the
 foreground and, for browsers, which domain, into a private SQLite database on your own
 disk. There is no cloud, no account, and no network code anywhere in the daemon.
 
@@ -142,10 +142,15 @@ cargo test --workspace
 
 ### Linux
 
-The collector needs **Hyprland**: Wayland leaves "which window is in front" to each
-compositor, and Hyprland's IPC is the one spoken so far. Everything else (idle, sleep and
+The collector needs **Hyprland** or **Cinnamon** (Linux Mint): Wayland leaves "which window
+is in front" to each compositor, and those are the two spoken so far. Cinnamon has no
+interface for it, so a small extension in `integrations/cinnamon` supplies it; while enabled,
+any program on your session bus can ask it for the focused window's title.
+`install-linux.sh` installs and enables it. With the deb or rpm, copy its folder to
+`~/.local/share/cinnamon/extensions/` and enable "Toki focus reporter" in System Settings →
+Extensions. Everything else (idle, sleep and
 lock, tray, audio) uses freedesktop standards and works on any distribution. Developed on
-Omarchy (Arch).
+Omarchy (Arch); Cinnamon support on Linux Mint 27.
 
 **Prerequisites:** Rust (stable), [Bun](https://bun.sh), WebKitGTK 4.1 and GTK 3 —
 `pacman -S webkit2gtk-4.1 gtk3` on Arch, `apt install libwebkit2gtk-4.1-dev libgtk-3-dev

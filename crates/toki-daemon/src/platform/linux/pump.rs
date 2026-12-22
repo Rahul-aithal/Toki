@@ -1,6 +1,6 @@
 //! The one thread that listens to the compositor.
 //!
-//! It reads Hyprland's event stream and turns focus and title changes into [`Raw::Focus`].
+//! It reads Hyprland's event stream, or Cinnamon's signals, and turns focus and title changes into [`Raw::Focus`].
 //! The tray, logind and signal threads send through [`send`] too, so everything the run
 //! loop hears still arrives on one channel. Nothing is decided here.
 //!
@@ -14,12 +14,14 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use tracing::{error, warn};
 
 use toki_core::event::Millis;
 
+use super::cinnamon;
 use super::hyprland::{self, Event};
 use crate::platform::{Raw, Window};
 
@@ -27,6 +29,13 @@ use crate::platform::{Raw, Window};
 static TX: Mutex<Option<Sender<Raw>>> = Mutex::new(None);
 /// A second handle on the event stream, so [`stop`] can unblock the read.
 static EVENTS: Mutex<Option<UnixStream>> = Mutex::new(None);
+/// The same for Cinnamon's, which ends when its connection is closed.
+static BUS: Mutex<Option<zbus::blocking::Connection>> = Mutex::new(None);
+/// Whether to ask Cinnamon, rather than Hyprland, what is in front.
+static ON_CINNAMON: AtomicBool = AtomicBool::new(false);
+/// How long to wait for Cinnamon's extension. At login the collector can start first, and
+/// Cinnamon takes its extensions down and up again when it reloads them.
+const EXTENSION_WAIT: Duration = Duration::from_secs(60);
 static STOPPING: AtomicBool = AtomicBool::new(false);
 
 fn now() -> Millis {
@@ -46,6 +55,9 @@ pub fn stop() {
     if let Some(stream) = EVENTS.lock().ok().and_then(|mut s| s.take()) {
         let _ = stream.shutdown(Shutdown::Both);
     }
+    if let Some(conn) = BUS.lock().ok().and_then(|mut c| c.take()) {
+        let _ = conn.close();
+    }
 }
 
 /// Follow the compositor until [`stop`] is called or the session ends.
@@ -57,8 +69,11 @@ pub fn run(tx: Sender<Raw>) {
     }
 
     let Some(stream) = hyprland::events() else {
+        if cinnamon::is_session() {
+            return run_cinnamon();
+        }
         // Recording nothing while looking alive is the one failure a tracker must not have.
-        error!("no Hyprland session found; Toki on Linux needs Hyprland for now");
+        error!("no Hyprland or Cinnamon session found; Toki on Linux needs one of them");
         send(Raw::Stop { at: now() });
         return;
     };
@@ -95,6 +110,91 @@ pub fn run(tx: Sender<Raw>) {
     super::tray::remove();
 }
 
+/// [`run`], for Cinnamon.
+fn run_cinnamon() {
+    ON_CINNAMON.store(true, Ordering::Relaxed);
+    super::logind::watch();
+    super::tray::spawn();
+    let ended = follow_cinnamon();
+    // Stopping closes the connection, which reads as an error too.
+    if !STOPPING.load(Ordering::Relaxed) {
+        if let Err(e) = ended {
+            error!(%e, "lost the session bus");
+        }
+        send(Raw::Stop { at: now() });
+    }
+    super::tray::remove();
+}
+
+/// Report focus until stopped, or until the extension has been missing for too long.
+fn follow_cinnamon() -> zbus::Result<()> {
+    // Subscribed before the first question, so no change falls between the two.
+    let (conn, messages) = cinnamon::events()?;
+    if let Ok(mut slot) = BUS.lock() {
+        *slot = Some(conn);
+    }
+    if !extension_ready() {
+        return Ok(());
+    }
+    cinnamon::set_locked(cinnamon::is_locked());
+    let mut focus = Focus::default();
+    focus.refresh();
+    for msg in messages {
+        match cinnamon::parse(&msg?) {
+            Some(cinnamon::Event::Changed) => focus.refresh(),
+            Some(cinnamon::Event::Locked) => {
+                cinnamon::set_locked(true);
+                send(Raw::Lock { at: now() });
+            }
+            Some(cinnamon::Event::Unlocked) => {
+                cinnamon::set_locked(false);
+                send(Raw::Resume { at: now() });
+                // Focus returns to the window that had it a moment after the unlock, and
+                // must be reported again for its session to reopen.
+                focus.last = None;
+            }
+            Some(cinnamon::Event::Lost) => {
+                warn!("the Cinnamon extension has gone; waiting for it to return");
+                if !extension_ready() {
+                    return Ok(());
+                }
+                focus.refresh();
+            }
+            None => {}
+        }
+        if STOPPING.load(Ordering::Relaxed) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Wait for the extension. `false` if it never came or the daemon is stopping.
+fn extension_ready() -> bool {
+    let deadline = Instant::now() + EXTENSION_WAIT;
+    while !STOPPING.load(Ordering::Relaxed) {
+        if cinnamon::is_ready() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            // As with Hyprland: better to stop than to look alive recording nothing.
+            error!("Toki's Cinnamon extension is not running; enable \"Toki focus reporter\" in System Settings > Extensions");
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    false
+}
+
+/// The focused window, from whichever compositor this is.
+fn active_window() -> Option<hyprland::Client> {
+    if ON_CINNAMON.load(Ordering::Relaxed) {
+        cinnamon::active_window()
+    } else {
+        hyprland::active_window()
+    }
+}
+
 /// The pump's memory of what it last reported.
 #[derive(Default)]
 struct Focus {
@@ -110,7 +210,7 @@ impl Focus {
     /// Focus on nothing — an empty workspace — reports nothing, so the session in progress
     /// runs on until idle closes it, as the desktop does on Windows.
     fn refresh(&mut self) {
-        let Some(client) = hyprland::active_window() else {
+        let Some(client) = active_window() else {
             self.address.clear();
             return;
         };
@@ -166,5 +266,5 @@ pub fn open_gui() {
 
 /// The focused window right now. Used after a resume, when no event fires on its own.
 pub fn current_foreground() -> Option<Window> {
-    super::window::describe(&hyprland::active_window()?)
+    super::window::describe(&active_window()?)
 }

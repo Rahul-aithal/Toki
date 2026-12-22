@@ -79,6 +79,7 @@ jobs:
           dir="toki-$version-linux-x86_64"
           mkdir -p "$dir/icons"
           cp target/release/toki target/release/toki-daemon scripts/install-linux.sh "$dir/"
+          cp -r integrations/cinnamon "$dir/"
           cp crates/toki-gui/icons/32x32.png crates/toki-gui/icons/128x128.png "$dir/icons/"
           tar czf "target/release/bundle/$dir.tar.gz" "$dir"
 

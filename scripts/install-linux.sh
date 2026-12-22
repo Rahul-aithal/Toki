@@ -28,6 +28,23 @@ Categories=Utility;
 StartupWMClass=toki
 DESKTOP
 
+# Cinnamon does not say which window is in front, so there a small extension does.
+if [[ "${XDG_CURRENT_DESKTOP:-}" == *Cinnamon* ]]; then
+  uuid="toki@achintya.dev"
+  ext="$here/cinnamon/$uuid"
+  [ -d "$ext" ] || ext="$here/../integrations/cinnamon/$uuid"
+  for f in metadata.json extension.js; do
+    install -Dm644 "$ext/$f" "$share/cinnamon/extensions/$uuid/$f"
+  done
+  # Added to whatever is enabled already, and only once.
+  enabled="$(gsettings get org.cinnamon enabled-extensions)"
+  case "$enabled" in
+    *"'$uuid'"*) ;;
+    "@as []" | "[]") gsettings set org.cinnamon enabled-extensions "['$uuid']" ;;
+    *) gsettings set org.cinnamon enabled-extensions "${enabled%]}, '$uuid']" ;;
+  esac
+fi
+
 "$bin/toki-daemon" autostart on
 # Restart rather than start, so an upgrade takes effect immediately.
 systemctl --user restart toki-daemon.service

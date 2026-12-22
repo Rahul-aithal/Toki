@@ -9,9 +9,11 @@
 //! Version 2 of the protocol adds a notification that ignores idle inhibitors. That one is
 //! preferred, because a playing video inhibits idle and would otherwise read as someone at
 //! the keyboard. Toki has its own, bounded, audio exemption for that case.
+//!
+//! Cinnamon lacks the protocol but does answer the question directly, so there it is asked.
 
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 
 use chrono::Utc;
 use tracing::warn;
@@ -39,6 +41,10 @@ static IDLE_SINCE: AtomicI64 = AtomicI64::new(0);
 /// Failing the other way would let a broken connection silently close every session at
 /// the idle threshold.
 pub fn last_input_at(now: Millis) -> Millis {
+    static CINNAMON: OnceLock<bool> = OnceLock::new();
+    if *CINNAMON.get_or_init(super::cinnamon::is_session) {
+        return super::cinnamon::last_input_at().map_or(now, |at| at.min(now));
+    }
     static START: Once = Once::new();
     START.call_once(|| {
         let _ = std::thread::Builder::new()

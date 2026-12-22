@@ -1,0 +1,8 @@
+{
+    "uuid": "toki@achintya.dev",
+    "name": "Toki focus reporter",
+    "description": "Tells the Toki screen-time collector which window is in front. Records nothing itself.",
+    "version": "1.0",
+    "url": "https://github.com/Ciatel-Arlanta/Toki",
+    "cinnamon-version": ["6.0", "6.2", "6.4", "6.6", "6.8"]
+}
